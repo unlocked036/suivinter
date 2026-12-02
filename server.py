@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Petit serveur pour la Feuille de route (suivi intermittent).
+"""Petit serveur pour suivi intermittent.
 
 Sert le fichier index.html présent dans ce même dossier, et expose une API
 JSON minimaliste (/api/data) qui écrit les données dans data.json, à côté de
