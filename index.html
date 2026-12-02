@@ -163,6 +163,10 @@
   .sheet-actions { display: flex; align-items: center; gap: 14px; margin-top: 16px; flex-wrap: wrap; }
   .sheet-err { color: var(--rose); font-size: 13.5px; margin: 0 0 10px; }
   button.primary:disabled { opacity: .45; cursor: default; }
+  .sheet-table th.num, .sheet-table td.num { text-align: right; white-space: nowrap; }
+  .sheet-table tfoot td { font-weight: 600; border-top: 1px solid var(--line); border-bottom: none; }
+  .decl-sub { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .decl-tag { font-size: 11px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px; margin-left: 6px; color: var(--muted); font-weight: 400; white-space: nowrap; }
   .demo-bar { display: none; background: rgba(201,112,100,0.14); border: 1px solid var(--rose); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .demo-on .demo-bar { display: flex; }
   .demo-on #importBtn, .demo-on #sheetBtn, .demo-on #exportBtn { display: none; }
@@ -201,9 +205,10 @@
         <p class="stat-label"><span id="recapTitle">Mois en cours</span>
           <span><button class="link-btn" id="recapPrev" type="button" aria-label="Mois précédent">‹</button>
           <button class="link-btn" id="recapNext" type="button" aria-label="Mois suivant">›</button></span></p>
-        <div class="mini-row"><span>Heures</span><strong id="recapHours">0 h</strong></div>
-        <div class="mini-row"><span>Brut</span><strong id="recapBrut">0 €</strong></div>
+        <div class="mini-row"><span>Heures à déclarer</span><strong id="recapHours">0 h</strong></div>
+        <div class="mini-row"><span>Brut à déclarer</span><strong id="recapBrut">0 €</strong></div>
         <p class="hint" id="recapHint"></p>
+        <button class="link-btn" id="declOpen" type="button" style="margin-top:8px;font-size:13px">Détail contrat par contrat</button>
       </div>
       <div class="stat-block">
         <p class="stat-label">Montants — période de référence</p>
@@ -359,6 +364,10 @@
   <p class="hint" style="text-align:right;margin-top:6px"><a href="https://github.com/unlocked036/suivinter#readme" target="_blank" rel="noopener" style="color:var(--amber-link)">Mode d’emploi</a> · Une remarque, un bug ? <a href="https://github.com/unlocked036/suivinter/issues" target="_blank" rel="noopener" style="color:var(--amber-link)">Signalez-le sur GitHub</a> (compte gratuit requis). Merci de ne pas y publier vos chiffres personnels.</p>
 </div>
 
+<dialog id="declDlg" class="sheet-dlg" aria-label="Détail à déclarer">
+  <div class="sheet-head"><strong id="declTitle">À déclarer</strong><button class="link-btn" id="declClose" type="button">Fermer</button></div>
+  <div id="declBody"></div>
+</dialog>
 <dialog id="sheetDlg" class="sheet-dlg" aria-label="Importer un tableur">
   <div class="sheet-head"><strong>Importer un tableur</strong><button class="link-btn" id="sheetClose" type="button">Fermer</button></div>
   <div id="sheetBody"></div>
@@ -608,30 +617,82 @@
     var v = Math.round(n * 100) / 100;
     return v.toLocaleString('fr-FR', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
   }
-  function renderMonthRecap() {
-    var ref = new Date(); ref.setDate(1); ref.setMonth(ref.getMonth() + recapOffset);
-    var y = ref.getFullYear(), m = ref.getMonth();
-    var hours = 0, brut = 0, count = 0, noHours = 0, noBrut = 0;
+  function fmtEUR2(n) {   // toujours 2 décimales : c'est le montant à reporter tel quel dans la déclaration
+    return (Math.round(n * 100) / 100).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+  }
+  function fmtHoursDecl(n) { return (Math.round(n * 100) / 100).toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ' h'; }
+  // ----- Déclaration mensuelle : une ligne par contrat -----
+  // Un contrat à cheval sur deux mois est proratisé aux jours calendaires (règle indiquée par France Travail).
+  function dayNum(iso) { var p = iso.split('-'); return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000); }
+  function round2(n) { return Math.round(n * 100) / 100; }
+  function fmtDMY(iso) { var p = iso.split('-'); return p[2] + '/' + p[1] + '/' + p[0]; }
+  function monthDeclaration(y, m) {
+    var first = Math.round(Date.UTC(y, m, 1) / 86400000), last = Math.round(Date.UTC(y, m + 1, 0) / 86400000);
+    var t = new Date(), todayN = Math.round(Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()) / 86400000);
+    var rows = [], hours = 0, brut = 0, noHours = 0, noBrut = 0, upcoming = 0, partial = 0;
     data.forEach(function (e) {
       if (e.type !== 'engagement') return;
-      var d = parseISO(e.date);
-      if (d.getFullYear() !== y || d.getMonth() !== m) return;
-      count++;
-      if (e.hours == null) noHours++; else hours += e.hours;
-      if (e.brut == null) noBrut++; else brut += e.brut;
+      var s = dayNum(e.date), en = e.endDate && e.endDate > e.date ? dayNum(e.endDate) : s;
+      if (en < first || s > last) return;
+      var total = en - s + 1, inMonth = Math.min(en, last) - Math.max(s, first) + 1, share = inMonth / total;
+      var r = { e: e, inMonth: inMonth, total: total, partial: inMonth < total, upcoming: s > todayN,
+        hours: e.hours == null ? null : round2(e.hours * share), brut: e.brut == null ? null : round2(e.brut * share) };
+      rows.push(r);
+      if (r.hours == null) noHours++; else { hours += r.hours; if (r.upcoming) upcoming += r.hours; }
+      if (r.brut == null) noBrut++; else brut += r.brut;
+      if (r.partial) partial++;
     });
-    var label = ref.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
-    label = label.charAt(0).toUpperCase() + label.slice(1);
-    document.getElementById('recapTitle').textContent = label + (recapOffset === 0 ? ' (en cours)' : '');
-    document.getElementById('recapHours').textContent = r1(hours).toLocaleString('fr-FR') + ' h';
-    document.getElementById('recapBrut').textContent = fmtCents(brut) + ' €';   // centimes conservés : utile pour la déclaration
+    rows.sort(function (a, b) { return a.e.date < b.e.date ? -1 : (a.e.date > b.e.date ? 1 : 0); });
+    return { rows: rows, hours: round2(hours), brut: round2(brut), noHours: noHours, noBrut: noBrut, upcoming: round2(upcoming), partial: partial };
+  }
+  function recapRef() { var ref = new Date(); ref.setDate(1); ref.setMonth(ref.getMonth() + recapOffset); return ref; }
+  function recapLabel(ref) {
+    var l = ref.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+    return l.charAt(0).toUpperCase() + l.slice(1);
+  }
+  function plural(n, one, many) { return n + ' ' + (n > 1 ? many : one); }
+  function renderMonthRecap() {
+    var ref = recapRef(), d = monthDeclaration(ref.getFullYear(), ref.getMonth());
+    document.getElementById('recapTitle').textContent = recapLabel(ref) + (recapOffset === 0 ? ' (en cours)' : '');
+    document.getElementById('recapHours').textContent = fmtHoursDecl(d.hours);
+    document.getElementById('recapBrut').textContent = fmtEUR2(d.brut);
     var notes = [];
-    if (!count) notes.push('Aucun contrat ce mois-ci.');
-    if (noHours) notes.push(noHours + (noHours > 1 ? ' contrats sans heures' : ' contrat sans heures'));
-    if (noBrut) notes.push(noBrut + (noBrut > 1 ? ' contrats sans brut' : ' contrat sans brut'));
+    if (!d.rows.length) notes.push('Aucun contrat ce mois-ci.');
+    if (d.upcoming > 0) notes.push('dont ' + fmtHoursDecl(d.upcoming) + ' à venir (pas encore effectuées)');
+    if (d.partial) notes.push(plural(d.partial, 'contrat à cheval proratisé', 'contrats à cheval proratisés'));
+    if (d.noHours) notes.push(plural(d.noHours, 'contrat sans heures', 'contrats sans heures'));
+    if (d.noBrut) notes.push(plural(d.noBrut, 'contrat sans brut', 'contrats sans brut'));
     document.getElementById('recapHint').textContent = notes.join(' · ');
     document.getElementById('recapNext').disabled = recapOffset >= 0;
+    document.getElementById('declOpen').style.display = d.rows.length ? '' : 'none';
   }
+
+  // Détail contrat par contrat (fenêtre)
+  function declRowPeriod(e) { return fmtDMY(e.date) + (e.endDate && e.endDate > e.date ? ' → ' + fmtDMY(e.endDate) : ''); }
+  function renderDecl() {
+    var ref = recapRef(), d = monthDeclaration(ref.getFullYear(), ref.getMonth());
+    document.getElementById('declTitle').textContent = 'À déclarer — ' + recapLabel(ref);
+    var h = '<div class="sheet-table"><table><thead><tr><th>Contrat</th><th>Période</th><th class="num">Heures</th><th class="num">Brut</th></tr></thead><tbody>';
+    d.rows.forEach(function (r) {
+      var e = r.e, sub = [e.show, e.venue].filter(Boolean).join(' · '), tags = '';
+      if (r.upcoming) tags += '<span class="decl-tag">à venir</span>';
+      if (r.partial) tags += '<span class="decl-tag">au prorata : ' + r.inMonth + ' j sur ' + r.total + '</span>';
+      h += '<tr><td><strong>' + escapeHtml(e.name) + '</strong>' + tags + (sub ? '<div class="decl-sub">' + escapeHtml(sub) + '</div>' : '') + '</td>' +
+        '<td>' + escapeHtml(declRowPeriod(e)) + '</td>' +
+        '<td class="num">' + (r.hours == null ? '—' : (r.partial ? '≈ ' : '') + fmtHoursDecl(r.hours)) + '</td>' +
+        '<td class="num">' + (r.brut == null ? '—' : fmtEUR2(r.brut)) + '</td></tr>';
+    });
+    h += '</tbody><tfoot><tr><td>Total</td><td></td><td class="num">' + fmtHoursDecl(d.hours) + '</td><td class="num">' + fmtEUR2(d.brut) + '</td></tr></tfoot></table></div>';
+    var notes = [];
+    if (d.noHours || d.noBrut) notes.push('Des heures ou un brut manquent sur certains contrats : le total est incomplet.');
+    if (d.partial) notes.push('Pour un contrat à cheval sur deux mois, France Travail demande le brut proratisé aux jours calendaires : c’est ce qui est calculé ici. Les heures sont estimées au même prorata (≈) : corrigez-les d’après les jours réellement travaillés.');
+    notes.push('France Travail demande un nombre d’heures sans les minutes : vérifiez comment arrondir d’après vos bulletins de salaire, et pensez à les joindre à votre actualisation.');
+    h += notes.map(function (n) { return '<p class="hint">' + escapeHtml(n) + '</p>'; }).join('');
+    document.getElementById('declBody').innerHTML = h;
+  }
+  document.getElementById('declOpen').addEventListener('click', function () { renderDecl(); document.getElementById('declDlg').showModal(); });
+  document.getElementById('declClose').addEventListener('click', function () { document.getElementById('declDlg').close(); });
+
   document.getElementById('recapPrev').addEventListener('click', function () { recapOffset--; renderMonthRecap(); });
   document.getElementById('recapNext').addEventListener('click', function () { if (recapOffset < 0) { recapOffset++; renderMonthRecap(); } });
 

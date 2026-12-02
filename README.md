@@ -9,7 +9,7 @@ Un petit outil local et gratuit , très largement vibecodé, pour suivre ses con
 - Enregistrer vos **engagements** : employeur, spectacle, lieu, dates, heures, brut, net social, net imposable, montant avant impôt et net payé.
 - Enregistrer vos **versements France Travail** et vos **Congés Spectacles**.
 - Suivre vos heures par rapport au **seuil de 507 h**, sur votre période de référence (à partir de votre date anniversaire, à renseigner dans l’outil).
-- Voir un **récapitulatif du mois** (total des heures et du brut), utile pour l’actualisation mensuelle.
+- Voir un **récapitulatif du mois** (heures et brut à déclarer) avec le **détail contrat par contrat** pour l’actualisation. Un contrat à cheval sur deux mois est proratisé aux jours calendaires, comme le demande France Travail.
 - Être prévenu des engagements passés qui ne sont **pas encore marqués « payés »**.
 - Consulter un **calendrier** et des **statistiques** (par mois, par année, par employeur).
 - Filtrer par employeur, spectacle, type ou dates.
@@ -47,6 +47,6 @@ Pour un ancien .xls ou un fichier Numbers, enregistrez-le d’abord en .xlsx, .o
 
 ## Un problème, une remarque ?
 
-Ouvrez une « Issue » sur la page GitHub du projet : https://github.com/unlocked036/suivinter/issues.
+Ouvrez une « Issue » sur la page GitHub du projet : https://github.com/unlocked036/suivinter/issues (un compte GitHub gratuit est nécessaire).
 
 Ces messages sont publics : merci de **ne pas y écrire vos chiffres personnels** (montants, employeurs…) quand vous décrivez un problème.
