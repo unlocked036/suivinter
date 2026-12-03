@@ -165,6 +165,10 @@
   button.primary:disabled { opacity: .45; cursor: default; }
   .sheet-table th.num, .sheet-table td.num { text-align: right; white-space: nowrap; }
   .sheet-table tfoot td { font-weight: 600; border-top: 1px solid var(--line); border-bottom: none; }
+  .copy-val { background: none; border: none; padding: 1px 4px; margin: -1px -4px; font: inherit; color: inherit; cursor: pointer; border-radius: 5px; text-align: inherit; }
+  .copy-val:hover, .copy-val:focus-visible { background: var(--surface-2); outline: 1px dashed var(--line); }
+  .copy-val.copied { background: rgba(111, 168, 140, 0.3); }
+  .copy-name { font-weight: 700; }
   .decl-sub { font-size: 12px; color: var(--muted); font-weight: 400; }
   .decl-tag { font-size: 11px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px; margin-left: 6px; color: var(--muted); font-weight: 400; white-space: nowrap; }
   .demo-bar { display: none; background: rgba(201,112,100,0.14); border: 1px solid var(--rose); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -669,6 +673,11 @@
 
   // Détail contrat par contrat (fenêtre)
   function declRowPeriod(e) { return fmtDMY(e.date) + (e.endDate && e.endDate > e.date ? ' → ' + fmtDMY(e.endDate) : ''); }
+  // Chaque valeur du détail est cliquable : un clic copie uniquement cette valeur (prête à coller dans un formulaire)
+  function copyBtn(label, value, cls) {
+    return '<button class="copy-val' + (cls ? ' ' + cls : '') + '" type="button" data-copy="' + escapeHtml(value) + '" title="Cliquer pour copier">' + escapeHtml(label) + '</button>';
+  }
+  function numFR(n, cents) { return (cents ? n.toFixed(2) : String(n)).replace('.', ','); }
   function renderDecl() {
     var ref = recapRef(), d = monthDeclaration(ref.getFullYear(), ref.getMonth());
     document.getElementById('declTitle').textContent = 'À déclarer — ' + recapLabel(ref);
@@ -677,12 +686,14 @@
       var e = r.e, sub = [e.show, e.venue].filter(Boolean).join(' · '), tags = '';
       if (r.upcoming) tags += '<span class="decl-tag">à venir</span>';
       if (r.partial) tags += '<span class="decl-tag">au prorata : ' + r.inMonth + ' j sur ' + r.total + '</span>';
-      h += '<tr><td><strong>' + escapeHtml(e.name) + '</strong>' + tags + (sub ? '<div class="decl-sub">' + escapeHtml(sub) + '</div>' : '') + '</td>' +
-        '<td>' + escapeHtml(declRowPeriod(e)) + '</td>' +
-        '<td class="num">' + (r.hours == null ? '—' : (r.partial ? '≈ ' : '') + fmtHoursDecl(r.hours)) + '</td>' +
-        '<td class="num">' + (r.brut == null ? '—' : fmtEUR2(r.brut)) + '</td></tr>';
+      var period = copyBtn(fmtDMY(e.date), fmtDMY(e.date)) + (e.endDate && e.endDate > e.date ? ' → ' + copyBtn(fmtDMY(e.endDate), fmtDMY(e.endDate)) : '');
+      h += '<tr><td>' + copyBtn(e.name, e.name, 'copy-name') + tags + (sub ? '<div class="decl-sub">' + escapeHtml(sub) + '</div>' : '') + '</td>' +
+        '<td>' + period + '</td>' +
+        '<td class="num">' + (r.hours == null ? '—' : (r.partial ? '≈ ' : '') + copyBtn(fmtHoursDecl(r.hours), numFR(r.hours, false))) + '</td>' +
+        '<td class="num">' + (r.brut == null ? '—' : copyBtn(fmtEUR2(r.brut), numFR(r.brut, true))) + '</td></tr>';
     });
-    h += '</tbody><tfoot><tr><td>Total</td><td></td><td class="num">' + fmtHoursDecl(d.hours) + '</td><td class="num">' + fmtEUR2(d.brut) + '</td></tr></tfoot></table></div>';
+    h += '</tbody><tfoot><tr><td>Total</td><td></td><td class="num">' + copyBtn(fmtHoursDecl(d.hours), numFR(d.hours, false)) + '</td><td class="num">' + copyBtn(fmtEUR2(d.brut), numFR(d.brut, true)) + '</td></tr></tfoot></table></div>';
+    h += '<p class="hint" id="declMsg" aria-live="polite">Cliquez sur une valeur pour la copier (employeur, dates, heures, brut).</p>';
     var notes = [];
     if (d.noHours || d.noBrut) notes.push('Des heures ou un brut manquent sur certains contrats : le total est incomplet.');
     if (d.partial) notes.push('Pour un contrat à cheval sur deux mois, France Travail demande le brut proratisé aux jours calendaires : c’est ce qui est calculé ici. Les heures sont estimées au même prorata (≈) : corrigez-les d’après les jours réellement travaillés.');
@@ -690,6 +701,26 @@
     h += notes.map(function (n) { return '<p class="hint">' + escapeHtml(n) + '</p>'; }).join('');
     document.getElementById('declBody').innerHTML = h;
   }
+  function copyValue(txt, done) {
+    function fallback() {
+      var ta = document.createElement('textarea'), ok = false;
+      ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.getElementById('declDlg').appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      ta.parentNode.removeChild(ta); done(ok);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(function () { done(true); }, fallback);
+    else fallback();
+  }
+  document.getElementById('declBody').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('.copy-val') : null;
+    if (!b) return;
+    var v = b.getAttribute('data-copy');
+    copyValue(v, function (ok) {
+      document.getElementById('declMsg').textContent = ok ? 'Copié : ' + v : 'Copie impossible : sélectionnez la valeur à la main.';
+      if (ok) { b.classList.add('copied'); setTimeout(function () { b.classList.remove('copied'); }, 900); }
+    });
+  });
   document.getElementById('declOpen').addEventListener('click', function () { renderDecl(); document.getElementById('declDlg').showModal(); });
   document.getElementById('declClose').addEventListener('click', function () { document.getElementById('declDlg').close(); });
 
